@@ -1,0 +1,539 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>LEVEL DEVIL - AMIT DSG</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#9ccfc6;font-family:Arial;touch-action:none}
+canvas{display:block;width:100vw;height:100dvh;image-rendering:pixelated}
+#hud{
+ position:absolute;top:12px;left:12px;right:12px;
+ display:flex;justify-content:space-between;align-items:center;
+ color:#123e50;font-weight:bold;pointer-events:none
+}
+.hudbox{background:#a9dcd3;padding:9px 11px;border:2px solid #28677b}
+#pause{pointer-events:auto;background:#28677b;color:white;border:0;padding:10px 14px;font-size:18px}
+#controls{
+ position:absolute;bottom:17px;left:0;right:0;
+ display:flex;justify-content:space-between;padding:0 17px
+}
+.pad{display:flex;gap:10px}
+.control{
+ width:62px;height:62px;background:#a9dcd3;
+ border:3px solid #28677b;border-radius:10px;
+ color:#174c60;font-size:24px;font-weight:bold;
+ touch-action:none
+}
+#jump{width:85px;font-size:16px}
+#screen{
+ position:absolute;inset:0;display:none;
+ background:#123e50dd;color:white;
+ align-items:center;justify-content:center;
+ flex-direction:column;gap:15px;text-align:center
+}
+#screen h1{font-size:30px}
+#screen p{font-size:19px;font-weight:bold}
+#screen button{
+ background:#a9dcd3;color:#123e50;border:0;
+ padding:14px 30px;font-size:18px;font-weight:bold
+}
+#hint{
+ position:absolute;top:60px;left:0;right:0;
+ text-align:center;color:#24586b;font-size:12px;
+ pointer-events:none
+}
+</style>
+</head>
+<body>
+
+<div id="hud">
+ <button id="pause" onclick="pauseGame()">Ⅱ</button>
+ <div class="hudbox" id="levelText">LEVEL 1 / 100</div>
+ <div class="hudbox" id="attemptText">ATTEMPT 1</div>
+</div>
+<div id="hint">REACH THE DOOR</div>
+
+<canvas id="game"></canvas>
+
+<div id="controls">
+ <div class="pad">
+  <button class="control" id="left">◀</button>
+  <button class="control" id="right">▶</button>
+ </div>
+ <button class="control" id="jump">JUMP ↑</button>
+</div>
+
+<div id="screen">
+ <h1 id="screenTitle">LEVEL FAILED</h1>
+ <p id="screenDesc">Try Again!</p>
+ <button onclick="restart()">RETRY</button>
+ <button id="nextButton" onclick="nextLevel()" style="display:none">NEXT LEVEL</button>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+let W,H,scale=1;
+let level=1,attempt=1;
+let player;
+let platforms=[],spikes=[],saws=[],traps=[];
+let camera=0,worldWidth=0,goalX=0;
+let paused=false,dead=false,complete=false;
+let keys={left:false,right:false};
+let last=0;
+
+function resize(){
+ W=innerWidth;
+ H=innerHeight;
+ scale=devicePixelRatio||1;
+ canvas.width=W*scale;
+ canvas.height=H*scale;
+ ctx.setTransform(scale,0,0,scale,0,0);
+}
+addEventListener("resize",resize);
+resize();
+
+function platform(x,y,w,type="normal"){
+ platforms.push({
+  x,y,w,type,
+  triggered:false,
+  timer:0,
+  gone:false
+ });
+}
+
+function makeLevel(){
+ platforms=[];
+ spikes=[];
+ saws=[];
+ traps=[];
+ camera=0;
+ dead=false;
+ complete=false;
+ paused=false;
+
+ let floor=H-100;
+ let difficulty=level;
+
+ worldWidth=0;
+
+ platform(0,floor,235);
+
+ let x=235;
+ let previousY=floor;
+
+ let count=9+Math.min(7,Math.floor(level/8));
+
+ for(let i=0;i<count;i++){
+  let gap=45+Math.min(30,Math.floor(level/5)*3);
+  let width=180-Math.min(48,Math.floor(level/4)*3);
+
+  x+=gap;
+
+  let y=previousY;
+
+  if(i%3===1)y-=35+Math.min(20,level*1.2);
+  if(i%3===2)y+=25;
+
+  y=Math.max(H-260,Math.min(H-100,y));
+
+  let type="normal";
+
+  if(level>=2 && i%3===1)type="disappear";
+  if(level>=7 && i%5===3)type="surprise";
+
+  platform(x,y,width,type);
+  let p=platforms[platforms.length-1];
+
+  if(level>=2 && i%3===0){
+   spikes.push({
+    x:x+width*.65,
+    y:y-24,
+    w:28,
+    h:24,
+    active:true
+   });
+  }
+
+  if(level>=2 && i%2===1){
+   saws.push({
+    x:x+width*.52,
+    y:y-22,
+    r:16,
+    baseX:x+width*.52,
+    minX:x+30,
+    maxX:x+width-30,
+    direction:1,
+    angle:0,
+    speed:1.8+Math.min(2,level*.04)
+   });
+  }
+
+  if(level>=5 && i%4===2){
+   traps.push({
+    x:x+width*.65,
+    y:y,
+    active:false,
+    timer:0
+   });
+  }
+
+  previousY=y;
+  x+=width;
+ }
+
+ x+=65;
+ platform(x,floor,280);
+ goalX=x+180;
+ worldWidth=goalX+200;
+
+ player={
+  x:55,
+  y:floor-38,
+  w:35,
+  h:38,
+  vx:0,
+  vy:0,
+  grounded:false
+ };
+
+ document.getElementById("levelText").textContent=
+  "LEVEL "+level+" / 100";
+ document.getElementById("attemptText").textContent=
+  "ATTEMPT "+attempt;
+ document.getElementById("screen").style.display="none";
+}
+
+function showScreen(title,desc,next=false){
+ document.getElementById("screenTitle").textContent=title;
+ document.getElementById("screenDesc").textContent=desc;
+ document.getElementById("nextButton").style.display=
+  next?"block":"none";
+ document.getElementById("screen").style.display="flex";
+}
+
+function restart(){
+ attempt++;
+ makeLevel();
+}
+
+function nextLevel(){
+ if(level>=100){
+  showScreen("YOU ARE THE DEVIL!","AMIT DSG - 100 LEVELS COMPLETED!");
+  return;
+ }
+ level++;
+ attempt=1;
+ makeLevel();
+}
+
+function pauseGame(){
+ if(dead||complete)return;
+ paused=!paused;
+ if(paused)showScreen("PAUSED","Game Paused");
+ else document.getElementById("screen").style.display="none";
+}
+
+function die(){
+ if(dead)return;
+ dead=true;
+ showScreen("GAME OVER","AMIT DSG ❤️ | Try Again! Attempt "+attempt);
+}
+
+function win(){
+ if(complete)return;
+ complete=true;
+ if(level===100){
+  showScreen("YOU WIN!","AMIT DSG ❤️ - ALL 100 LEVELS COMPLETED!");
+ }else{
+  showScreen("LEVEL COMPLETED!","AMIT DSG ❤️ - Level "+level+" finished!",true);
+ }
+}
+
+function jump(){
+ if(!paused&&!dead&&!complete&&player.grounded){
+  player.vy=-610;
+  player.grounded=false;
+ }
+}
+
+function bind(id,key){
+ let b=document.getElementById(id);
+ b.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  keys[key]=true;
+ });
+ ["pointerup","pointercancel","pointerleave"].forEach(ev=>{
+  b.addEventListener(ev,()=>keys[key]=false);
+ });
+}
+bind("left","left");
+bind("right","right");
+
+document.getElementById("jump").addEventListener("pointerdown",e=>{
+ e.preventDefault();
+ jump();
+});
+
+addEventListener("keydown",e=>{
+ if(e.key==="ArrowLeft"||e.key==="a")keys.left=true;
+ if(e.key==="ArrowRight"||e.key==="d")keys.right=true;
+ if(e.key===" "||e.key==="ArrowUp")jump();
+});
+addEventListener("keyup",e=>{
+ if(e.key==="ArrowLeft"||e.key==="a")keys.left=false;
+ if(e.key==="ArrowRight"||e.key==="d")keys.right=false;
+});
+
+function hit(a,b){
+ return a.x+a.w>b.x && a.x<b.x+b.w &&
+ a.y+a.h>b.y && a.y<b.y+b.h;
+}
+
+function update(dt){
+ if(paused||dead||complete)return;
+
+ let speed=255+Math.min(level*1.2,40);
+
+ if(keys.left)player.vx=-speed;
+ else if(keys.right)player.vx=speed;
+ else player.vx*=Math.pow(.001,dt);
+
+ player.x+=player.vx*dt;
+
+ let oldBottom=player.y+player.h;
+
+ player.vy+=1450*dt;
+ player.y+=player.vy*dt;
+
+ player.grounded=false;
+
+ for(let p of platforms){
+  if(p.gone)continue;
+
+  let horizontal=
+   player.x+player.w>p.x &&
+   player.x<p.x+p.w;
+
+  if(horizontal&&player.vy>=0&&
+     oldBottom<=p.y+7&&
+     player.y+player.h>=p.y){
+
+   player.y=p.y-player.h;
+   player.vy=0;
+   player.grounded=true;
+
+   if(p.type==="disappear"&&!p.triggered){
+    p.triggered=true;
+    p.timer=.55;
+   }
+
+   if(p.type==="surprise"&&!p.triggered){
+    p.triggered=true;
+    spikes.push({
+     x:p.x+p.w*.60,
+     y:p.y-25,
+     w:34,
+     h:25,
+     active:true
+    });
+   }
+  }
+
+  if(p.triggered&&p.type==="disappear"){
+   p.timer-=dt;
+   if(p.timer<=0)p.gone=true;
+  }
+ }
+
+ for(let s of spikes){
+  if(s.active&&hit(player,s)){
+   die();
+   return;
+  }
+ }
+
+ for(let t of traps){
+  if(!t.active&&player.x>t.x-85&&player.x<t.x){
+   t.active=true;
+   t.timer=2.2;
+
+   spikes.push({
+    x:t.x,
+    y:t.y-25,
+    w:35,
+    h:25,
+    active:true,
+    trap:true
+   });
+  }
+
+  if(t.active)t.timer-=dt;
+ }
+
+ for(let s of saws){
+  s.angle+=dt*s.speed*3;
+  s.x+=s.direction*(75+level*1.5)*dt;
+
+  if(s.x>s.maxX)s.direction=-1;
+  if(s.x<s.minX)s.direction=1;
+
+  let dx=player.x+player.w/2-s.x;
+  let dy=player.y+player.h/2-s.y;
+
+  if(Math.hypot(dx,dy)<s.r+14){
+   die();
+   return;
+  }
+ }
+
+ if(player.y>H+80){
+  die();
+  return;
+ }
+
+ if(player.x>=goalX)win();
+
+ camera=Math.max(0,Math.min(
+  worldWidth-W,
+  player.x-W*.35
+ ));
+}
+
+function drawBackground(){
+ ctx.fillStyle="#9ccfc6";
+ ctx.fillRect(0,0,W,H);
+
+ ctx.fillStyle="#8bc4bd";
+ for(let i=0;i<12;i++){
+  let x=(i*155-camera*.18)%(W+155);
+  ctx.fillRect(x,0,3,H);
+ }
+}
+
+function drawPlatforms(){
+ for(let p of platforms){
+  if(p.gone)continue;
+
+  let x=p.x-camera;
+  if(x+p.w<0||x>W)continue;
+
+  ctx.fillStyle="#28677d";
+  ctx.fillRect(x,p.y,p.w,16);
+
+  ctx.fillStyle="#367d91";
+  ctx.fillRect(x,p.y,p.w,4);
+ }
+}
+
+function drawSpikes(){
+ for(let s of spikes){
+  if(!s.active)continue;
+
+  let x=s.x-camera;
+  ctx.fillStyle="#174d65";
+  ctx.beginPath();
+
+  let n=4;
+  for(let i=0;i<n;i++){
+   let xx=x+i*s.w/n;
+   ctx.moveTo(xx,s.y+s.h);
+   ctx.lineTo(xx+s.w/n/2,s.y);
+   ctx.lineTo(xx+s.w/n,s.y+s.h);
+  }
+  ctx.fill();
+ }
+}
+
+function drawSaws(){
+ for(let s of saws){
+  let x=s.x-camera;
+  let y=s.y;
+
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.rotate(s.angle);
+
+  ctx.fillStyle="#28677d";
+
+  for(let i=0;i<8;i++){
+   ctx.rotate(Math.PI/4);
+   ctx.fillRect(-4,-s.r-7,8,13);
+  }
+
+  ctx.beginPath();
+  ctx.arc(0,0,s.r,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#9ccfc6";
+  ctx.beginPath();
+  ctx.arc(0,0,5,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.restore();
+ }
+}
+
+function drawDoor(){
+ let x=goalX-camera;
+ let y=H-100;
+
+ ctx.fillStyle="#eacbd4";
+ ctx.fillRect(x,y-90,70,90);
+
+ ctx.strokeStyle="#28677d";
+ ctx.lineWidth=7;
+ ctx.strokeRect(x,y-90,70,90);
+
+ ctx.fillStyle="#28677d";
+ ctx.beginPath();
+ ctx.arc(x+54,y-43,3,0,Math.PI*2);
+ ctx.fill();
+}
+
+function drawPlayer(){
+ let x=Math.round(player.x-camera);
+ let y=Math.round(player.y);
+
+ ctx.fillStyle="#050505";
+
+ ctx.fillRect(x+12,y,13,12);
+ ctx.fillRect(x+15,y+11,8,5);
+ ctx.fillRect(x+9,y+15,20,13);
+
+ ctx.fillRect(x+5,y+17,5,11);
+ ctx.fillRect(x+28,y+17,5,11);
+
+ ctx.fillRect(x+10,y+26,8,8);
+ ctx.fillRect(x+21,y+26,8,8);
+
+ ctx.fillRect(x+4,y+33,14,5);
+ ctx.fillRect(x+21,y+33,14,5);
+}
+
+function draw(){
+ drawBackground();
+ drawPlatforms();
+ drawSpikes();
+ drawSaws();
+ drawDoor();
+ if(player)drawPlayer();
+}
+
+function loop(t){
+ let dt=Math.min((t-last)/1000||0,.035);
+ last=t;
+ update(dt);
+ draw();
+ requestAnimationFrame(loop);
+}
+
+makeLevel();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
